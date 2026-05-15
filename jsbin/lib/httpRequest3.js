@@ -9,17 +9,21 @@ const logger = require('./logs/aqtLogger').child({ label: 'httpRequest' });
 
 let con;
 process.on('SIGTERM', endProc);
-process.on('uncaughtException', (err) => { logger.error(err) });
+process.on('uncaughtException', (err) => { logger.error(`${process.pid} - ${err}`) });
 (async () => {
   con = await mdb.getCon();
-  logger.info(`HTTP Request Worker Ready ,${con.threadId}`);
+  logger.info(`HTTP Request Worker Ready ,${process.pid}`);
   process.send({ ready: 1 });
 })();
 const ckMap = new Map();
 
-// let mybns = checkCon(0);
-// const {tcode, cond, dbskip, interval, limit, loop } = workerData ;
 const param = JSON.parse(process.argv[2]);
+//  console.log("### param func2: ", param.func2) ;
+//  console.log("### param func3: ", param.func3) ;
+const funcBefore = param.func2 ? new Function('xargs','fargs', param.func2) : null;
+const funcAfter = param.func3 ? new Function('xargs','fargs', param.func3) : null;
+console.log("func1",process.pid, param.func1res) ;
+const funcArg = param.func1res || {};
 
 function endProc() {
   if (con) con.end();
@@ -54,6 +58,7 @@ function checkCon(id) {
   }, 10 * 60 * 1000);
 }
 function dataHandle(rdata) {
+  if (funcBefore) funcBefore(rdata, funcArg);
   let sdataStr = rdata.encval.length > 1 ? iconv.decode(rdata.sdata, rdata.encval).toString() : rdata.sdata.toString();
 
   /* let uri = /^(GET|POST|DELETE|PUT|PATCH)\s+(\S+)\s/s.exec(sdataStr)[2]; */
@@ -122,6 +127,7 @@ function dataHandle(rdata) {
   const stime = (new Date()).getTime() / 1000;
   const auri = `http://${rdata.dstip}:${rdata.dstport}${uri}`;
   logger.info(`uri : ${rdata.method} ${auri}  id=${rdata.pkey} `);
+
   fetch(auri, options)
   .then( async (res) => {
     let resHs = `HTTP/1.1 ${res.status} ${res.statusText}\r\n`;
@@ -145,13 +151,16 @@ function dataHandle(rdata) {
       const svctime = (rtimem - stimem) / 1000;
       const rtime = stime + svctime;
       let rDatas = Buffer.from(JSON.stringify(recvData)) ;
-      const rsz = res.headers['content-length'] || rDatas.length;
+      rdata.rlen = res.headers['content-length'] || rDatas.length;
       //         logger.info(` ${stime.toSqlfmt()} ${rtime.toSqlfmt()} ${svctime} id=${rdata.pkey} Recv len=${rsz} ` );
-      // let new_d = Buffer.from(resdata,'binary') ;
+      rdata.rdata = rDatas;
+      rdata.rtime = new Date(rtime*1000);
+      rdata.rcode = res.status;
+      if (funcAfter) funcAfter(rdata, funcArg);
       con.query(`UPDATE vpacket SET 
                     rdata = ?, headers = ?, stime = from_unixtime(?), rtime = from_unixtime(?), 
                      elapsed = ?, rcode = ? ,errinfo=?,rhead = ?, rlen = ? ,cdate = now() where pkey = ? `
-        , [rDatas, new_shead, stime, rtime, svctime, res.status,res.statusText, resHs, rsz, rdata.pkey])
+        , [rDatas, new_shead, stime, rtime, svctime, res.status,res.statusText, resHs, rdata.rlen, rdata.pkey])
         .catch(err => {
           logger.error('update error:%d %s', rdata.pkey, err.message);
           process.send({ err: 1 });

@@ -14,11 +14,11 @@ const jobid = process.argv[2] ;
   
   try {
     const rows = await con.query("select pkey, jobkind, tcode, tnum,dbskip, exectype,etc,in_file, \
-                reqnum, repnum, limits, reqstartdt from texecjob \
-              WHERE pkey = ? AND resultstat = 2 ",[jobid] ) ;
+                reqnum, repnum, limits, reqstartdt,tcnt from texecjob \
+              WHERE pkey = ?  ",[jobid] ) ;
       if (rows.length == 0) return;
       
-      await con.query("INSERT INTO texecing (pkey) values (?) on duplicate key update tcnt=1,ccnt=0,ecnt=0 ; commit;", [rows[0].pkey]) ;
+      await con.query("INSERT INTO texecing (pkey,tcnt) values (?,?) on duplicate key update tcnt=values(tcnt),ccnt=0,ecnt=0 ; commit;", [rows[0].pkey, rows[0].tcnt]) ;
 
       if (rows[0].jobkind != 9)
         dumpData(rows[0]);
@@ -39,7 +39,7 @@ const jobid = process.argv[2] ;
 
   async function sendData(row) {
 
-    con.query("SELECT lvl,if(pro='1','HTTP',IF(pro='2','UDP','TCP')) pro FROM vtcase WHERE CODE = ?", [row.tcode])
+    con.query("SELECT lvl,if(pro='1','HTTP',IF(pro='2','UDP','TCP')) pro FROM vtcase WHERE TCODE = ?", [row.tcode])
       .then( dat => {
         if (dat[0].lvl == '0') {
           logger.info( "Origin ID 는 테스트 불가합니다.");
@@ -52,8 +52,8 @@ const jobid = process.argv[2] ;
         childid.on('exit',()=>{logger.info("child end:",childid.pid); endprog();}) ;
 
         let param = {
-          tcode: row.tcode, cond: row.etc, tnum: row.tnum, aqttype: dat[0].pro, exectype: row.exectype
-          , limit: row.limits, interval: row.reqnum, loop: row.repnum, dbskip: row.dbskip == '1', jobId: row.pkey
+          tcode: row.tcode, cond: row.etc, tnum: row.tnum, aqttype: dat[0].pro, exectype: row.exectype, reqDt: row.reqstartdt
+          ,tcnt: row.tcnt, limit: row.limits, interval: row.reqnum, loop: row.repnum, dbskip: row.dbskip == '1', jobId: row.pkey
         };
         childid.send(param) ;
       })
@@ -65,13 +65,12 @@ const jobid = process.argv[2] ;
   async function endprog() {
     logger.info( "## Exec job program End");
     if (con) {
-      if (jobid) {
+/*       if (jobid) {
          logger.info( "## Update Job Result");
-         
          await con.query(`UPDATE texecjob x join texecing y on x.pkey = y.pkey set resultstat = 9,
                       msg = concat(msg,now(),' ',y.ccnt,' 건 처리','\r\n' ),endDt = now() 
                       where x.pkey = ?; commit;` , [jobid]);
-      }
+      } */
       con.end();
     }
     if (childid) childid.kill() ;

@@ -41,7 +41,7 @@ module.exports = async function (param) {
   tcnt = rows.length ;
   if (param.hasOwnProperty('jobId')  ) {
           con.query("insert into texecing (pkey,tcnt,ccnt,ecnt) values (?,?,0,0) " +
-            "on duplicate key update tcnt = ?, ccnt = 0, ecnt= 0 ", [param.jobId, tcnt,  tcnt ]);
+            "on duplicate key update tcnt = values(tcnt), ccnt = 0, ecnt= 0 ", [param.jobId, tcnt ]);
   }
   console.log("%s Start 테스트id(%s) 작업수(%d) cond(%s) limit(%s) data건수(%d) pid(%d)"
         , cdate(), param.tcode, param.tnum, condi, vlimit, tcnt, process.pid);

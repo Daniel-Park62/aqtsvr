@@ -3,7 +3,7 @@
 */
 
 "use strict";
-const childs = require("./lib/childReq");
+const childs = require("./childReq");
 const {getCon} = require('../db/db_con1') ;
 const logger = require('./logs/aqtLogger').child({label:'sendMain3'});
 
@@ -19,7 +19,7 @@ let dbskip = false;
 let cnt = 0;
 let startt;
 const threads = new Array();
-
+const func = [] ;
 process.on('SIGTERM', () => {
   con.end(); conR.end();
   logger.info( "stop process");
@@ -34,23 +34,31 @@ async function main(param) {
   con = await getCon() ; // param.conn;
   conR = await getCon() ; // param.conn;
   if (!param.loop) param.loop = 1;
-  let tcnt = 0;
+  let tcnt = param.tcnt || 0;
 
   let condi = param.cond > ' ' ? "and (" + param.cond + ")" : "";
   let vlimit = param.limit > ' ' ? ' LIMIT ' + param.limit : "";
   let orderby = param.tcode.substr(0, 1) === 'Z' ? ' order by rand() ' : ' order by o_stime ';
 
   dbskip = param.dbskip;
+  await funcCreate(param.jobId);
+  if (func[1]) {
+    param.func1res = func[1]() ;
+  } 
+  // if (func[1]) func[1]() ;
   thread_start(param);
+  let reqdt = new Date(param.reqDt) ;
+  const leftsec =  (reqdt.getTime() - Date.now()) ;
+  if (leftsec > 0) {
+    logger.info( `Scheduled start at ${reqdt.toLocaleString('lt')} `);
+    await sleep(leftsec);
+  } 
   while (param.loop-- > 0) {
     let sv_time;
     let delay = 0;
-    const rows = await conR.query("SELECT t.pkey,o_stime FROM vpacket t  " +
+    const rows = conR.queryStream("SELECT t.pkey,o_stime FROM vpacket t  " +
       "where t.tcode = ? " + condi + orderby + vlimit, [param.tcode]);
-    tcnt = rows.length;
-    if (param.hasOwnProperty('jobId')) {
-      con.query(" update texecing set tcnt = ?, ccnt = 0, ecnt= 0, pidv = ?,elaps=0 where pkey = ? ", [tcnt, process.pid, param.jobId]);
-    }
+    
     logger.info("Start 테스트id(%s) 작업수(%d) cond(%s) limit(%s) data건수(%d) pid(%d)"
             , param.tcode, param.tnum, condi, vlimit, tcnt, process.pid);
 
@@ -94,12 +102,13 @@ async function main(param) {
     
     if (threads.length == 0) {
       clearInterval(ival);
-      if (param.hasOwnProperty('jobId'))
+        if (param.hasOwnProperty('jobId'))
         await con.query("UPDATE texecjob x,texecing y set resultstat = 9, x.tcnt= y.tcnt,x.ccnt=y.ccnt,x.ecnt=y.ccnt," +
-          "msg = concat(msg,now(),':',y.ccnt,'건 수행\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
+          "x.msg = concat(x.msg,now(),' ',y.ccnt,'건 처리\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
           [param.jobId]);
-      if (!dbskip)
-        await con.query('call sp_summary(?)', [param.tcode]);
+       
+      if (!dbskip)     await con.query('call sp_summary(?)', [param.tcode]);
+      if (func[4]) func[4](param.func1res) ;
       con.end();
       conR.end();
       logger.info( `${cnt} read`);
@@ -130,7 +139,9 @@ function thread_start(param) {
   else
     TYPEF = '/httpRequest3.js';
 
-  const wdata = { dbskip: param.dbskip, aqttimeout };
+  const wdata = { dbskip: param.dbskip, func1res: param.func1res, func2: func[2], func3: func[3] , aqttimeout };
+  // const wdata2 = {  func2: func[2], func3: func[3] } ;
+
   if (param.tnum < 1) param.tnum = 1;
   for (let i = 0; i < param.tnum; i++) {
 
@@ -148,7 +159,7 @@ function thread_start(param) {
        logger.info( "child error ", err);
       if (param.hasOwnProperty('jobId'))
         await con.query("UPDATE texecjob x,texecing y set resultstat = 3, x.tcnt= y.tcnt,x.ccnt=y.ccnt,x.ecnt=y.ccnt," +
-          "msg = concat(msg,now(),':',y.ccnt,'건 수행\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
+          "x.msg = concat(x.msg,now(),':',y.ccnt,'건 수행\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
           [param.jobId]);
     });
     wkthread.on('message', (dat) => {
@@ -175,5 +186,15 @@ function thread_start(param) {
    logger.info( "threads:", threads.length, wdata);
 
 }
-
+async function funcCreate(jobid) {
+  const rows = await con.query(`SELECT  y.pgb, y.src  FROM texecprog x JOIN taqtprog y ON x.progno = y.progno 
+                            where x.pkey = ? and y.pgkind = '1' ORDER BY y.pgb`,[jobid]  ); 
+  for (const row of rows) {
+    console.log("###", row.pgb, row.src) ;
+    if (row.pgb === '2' || row.pgb === '3') 
+      func[row.pgb] = row.src ;
+    else
+      func[row.pgb] = new Function('fargs' , row.src);
+  }                                     
+}
 process.on('uncaughtException', (err) => { logger.error(err) });
