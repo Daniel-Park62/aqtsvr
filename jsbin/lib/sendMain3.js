@@ -42,6 +42,7 @@ async function main(param) {
 
   dbskip = param.dbskip;
   await funcCreate(param.jobId);
+<<<<<<< HEAD
   if (func[1]) {
     param.func1res = func[1]() ;
   } 
@@ -53,6 +54,13 @@ async function main(param) {
     logger.info( `Scheduled start at ${reqdt.toLocaleString('lt')} `);
     await sleep(leftsec);
   } 
+=======
+  
+  thread_start(param);
+console.log( "main thread started ", func[1], func[2]) ;
+  if (func[1]) func[1]() ;
+
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   while (param.loop-- > 0) {
     let sv_time;
     let delay = 0;
@@ -104,11 +112,19 @@ async function main(param) {
       clearInterval(ival);
         if (param.hasOwnProperty('jobId'))
         await con.query("UPDATE texecjob x,texecing y set resultstat = 9, x.tcnt= y.tcnt,x.ccnt=y.ccnt,x.ecnt=y.ccnt," +
+<<<<<<< HEAD
           "x.msg = concat(x.msg,now(),' ',y.ccnt,'건 처리\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
           [param.jobId]);
        
       if (!dbskip)     await con.query('call sp_summary(?)', [param.tcode]);
       if (func[4]) func[4](param.func1res) ;
+=======
+          "msg = concat(msg,now(),' ',y.ccnt,'건 처리\r\n' ), endDt = now() where x.pkey = ? and x.pkey = y.pkey",
+          [param.jobId]);
+       
+      if (!dbskip)     await con.query('call sp_summary(?)', [param.tcode]);
+      if (func[4]) func[4]() ;
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
       con.end();
       conR.end();
       logger.info( `${cnt} read`);
@@ -139,9 +155,15 @@ function thread_start(param) {
   else
     TYPEF = '/httpRequest3.js';
 
+<<<<<<< HEAD
   const wdata = { dbskip: param.dbskip, func1res: param.func1res, func2: func[2], func3: func[3] , aqttimeout };
   // const wdata2 = {  func2: func[2], func3: func[3] } ;
 
+=======
+  const wdata = { dbskip: param.dbskip, aqttimeout };
+  if (func[2]) wdata.func2 = func[2];
+  if (func[3]) wdata.func3 = func[3];
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   if (param.tnum < 1) param.tnum = 1;
   for (let i = 0; i < param.tnum; i++) {
 
@@ -188,13 +210,21 @@ function thread_start(param) {
 }
 async function funcCreate(jobid) {
   const rows = await con.query(`SELECT  y.pgb, y.src  FROM texecprog x JOIN taqtprog y ON x.progno = y.progno 
+<<<<<<< HEAD
                             where x.pkey = ? and y.pgkind = '1' ORDER BY y.pgb`,[jobid]  ); 
+=======
+                            where x.pkey = ? ORDER BY y.pgb`,[jobid]  ); 
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   for (const row of rows) {
     console.log("###", row.pgb, row.src) ;
     if (row.pgb === '2' || row.pgb === '3') 
       func[row.pgb] = row.src ;
     else
+<<<<<<< HEAD
       func[row.pgb] = new Function('fargs' , row.src);
+=======
+      func[row.pgb] = new Function('xargs' , row.src);
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   }                                     
 }
 process.on('uncaughtException', (err) => { logger.error(err) });

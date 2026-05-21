@@ -18,12 +18,18 @@ process.on('uncaughtException', (err) => { logger.error(`${process.pid} - ${err}
 const ckMap = new Map();
 
 const param = JSON.parse(process.argv[2]);
+<<<<<<< HEAD
 //  console.log("### param func2: ", param.func2) ;
 //  console.log("### param func3: ", param.func3) ;
 const funcBefore = param.func2 ? new Function('xargs','fargs', param.func2) : null;
 const funcAfter = param.func3 ? new Function('xargs','fargs', param.func3) : null;
 console.log("func1",process.pid, param.func1res) ;
 const funcArg = param.func1res || {};
+=======
+// console.log("### param : ", param) ;
+const funcBefore = param.func2 ? new Function('xargs', param.func2) : null;
+const funcAfter = param.func3 ? new Function('xargs', param.func3) : null;
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
 
 function endProc() {
   if (con) con.end();
@@ -58,7 +64,11 @@ function checkCon(id) {
   }, 10 * 60 * 1000);
 }
 function dataHandle(rdata) {
+<<<<<<< HEAD
   if (funcBefore) funcBefore(rdata, funcArg);
+=======
+  if (funcBefore) funcBefore(rdata);
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   let sdataStr = rdata.encval.length > 1 ? iconv.decode(rdata.sdata, rdata.encval).toString() : rdata.sdata.toString();
 
   /* let uri = /^(GET|POST|DELETE|PUT|PATCH)\s+(\S+)\s/s.exec(sdataStr)[2]; */
@@ -153,10 +163,15 @@ function dataHandle(rdata) {
       let rDatas = Buffer.from(JSON.stringify(recvData)) ;
       rdata.rlen = res.headers['content-length'] || rDatas.length;
       //         logger.info(` ${stime.toSqlfmt()} ${rtime.toSqlfmt()} ${svctime} id=${rdata.pkey} Recv len=${rsz} ` );
+<<<<<<< HEAD
       rdata.rdata = rDatas;
       rdata.rtime = new Date(rtime*1000);
       rdata.rcode = res.status;
       if (funcAfter) funcAfter(rdata, funcArg);
+=======
+      // let new_d = Buffer.from(resdata,'binary') ;
+      if (funcAfter) funcAfter({rdata : rDatas});
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
       con.query(`UPDATE vpacket SET 
                     rdata = ?, headers = ?, stime = from_unixtime(?), rtime = from_unixtime(?), 
                      elapsed = ?, rcode = ? ,errinfo=?,rhead = ?, rlen = ? ,cdate = now() where pkey = ? `

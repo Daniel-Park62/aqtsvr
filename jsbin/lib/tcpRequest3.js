@@ -18,7 +18,10 @@ process.on('uncaughtException', (err) => { logger.error(err) });
 const param = JSON.parse(process.argv[2]) ;
 const funcBefore = param.func2 ? new Function('xargs', param.func2) : null;
 const funcAfter = param.func3 ? new Function('xargs', param.func3) : null;
+<<<<<<< HEAD
 const funcArg = JSON.parse(param.func1res || '{}');
+=======
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
 
 // let mybns = checkCon(0) ;
 let ckexists = 0;
@@ -60,7 +63,11 @@ function checkCon(id) {
   }, 10 * 60 * 1000) ;
 }
 function dataHandle(rdata) {
+<<<<<<< HEAD
   if (funcBefore) funcBefore(rdata, funcArg);
+=======
+  if (funcBefore) funcBefore(rdata);
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
 
   let recvData = [];
   const stimem = performance.now();
@@ -104,7 +111,11 @@ function dataHandle(rdata) {
       rcd = rDatas.readUInt16BE(5) ;
       ajp_parser(rDatas) ;
     }
+<<<<<<< HEAD
     if (funcAfter) funcAfter({rdata : rDatas}, funcArg);
+=======
+    if (funcAfter) funcAfter({rdata : rDatas});
+>>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
     con.query("UPDATE vpacket SET \
                       rdata = ?, sdata = ?, stime = from_unixtime(?), rtime = from_unixtime(?),  elapsed = ?, rcode = ? ,rlen = ? ,cdate = now() where pkey = ? "
       , [rDatas, rdata.sdata, stime, rtime, svctime, rcd, rsz, rdata.pkey])
