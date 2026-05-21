@@ -155,15 +155,9 @@ function thread_start(param) {
   else
     TYPEF = '/httpRequest3.js';
 
-<<<<<<< HEAD
   const wdata = { dbskip: param.dbskip, func1res: param.func1res, func2: func[2], func3: func[3] , aqttimeout };
   // const wdata2 = {  func2: func[2], func3: func[3] } ;
 
-=======
-  const wdata = { dbskip: param.dbskip, aqttimeout };
-  if (func[2]) wdata.func2 = func[2];
-  if (func[3]) wdata.func3 = func[3];
->>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
   if (param.tnum < 1) param.tnum = 1;
   for (let i = 0; i < param.tnum; i++) {
 

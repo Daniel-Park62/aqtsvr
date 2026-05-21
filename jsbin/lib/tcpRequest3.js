@@ -111,11 +111,11 @@ function dataHandle(rdata) {
       rcd = rDatas.readUInt16BE(5) ;
       ajp_parser(rDatas) ;
     }
-<<<<<<< HEAD
-    if (funcAfter) funcAfter({rdata : rDatas}, funcArg);
-=======
-    if (funcAfter) funcAfter({rdata : rDatas});
->>>>>>> a56b740163e18507235fa3e34566586ed8c89bb0
+    rdata.rdata = rDatas;
+    rdata.rtime = new Date(rtime*1000);
+    rdata.rcode = rcd;
+    if (funcAfter) funcAfter(rdata, funcArg);
+
     con.query("UPDATE vpacket SET \
                       rdata = ?, sdata = ?, stime = from_unixtime(?), rtime = from_unixtime(?),  elapsed = ?, rcode = ? ,rlen = ? ,cdate = now() where pkey = ? "
       , [rDatas, rdata.sdata, stime, rtime, svctime, rcd, rsz, rdata.pkey])
