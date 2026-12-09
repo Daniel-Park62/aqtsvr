@@ -1,6 +1,7 @@
 /*
 AQT recv mq & tpcall
 */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -8,18 +9,19 @@ AQT recv mq & tpcall
 #include <signal.h>
 #include <libgen.h>
 #ifdef __TMAX__
- #include <usrinc/atmi.h>
- #include <usrinc/tmaxapi.h>
+#include <usrinc/atmi.h>
+#include <usrinc/tmaxapi.h>
 #else
- #include <atmi.h>
+#include <atmi.h>
 #endif
-
 #include <error.h>
 #include <errno.h>
 #include <mysql.h>
 #include <stdarg.h>
 #include <ctype.h>
+#include <endian.h>
 #include <stdint.h>
+#include <arpa/inet.h>
 
 #include <sys/types.h>
 #include <sys/ipc.h>
@@ -30,6 +32,8 @@ AQT recv mq & tpcall
 static struct sigaction act;
 
 static int msgid = -1;
+static int _jobid = 0;
+
 static short _iDB = 1;
 static MYSQL *conn = NULL;
 
@@ -37,12 +41,25 @@ static unsigned int _iTotCnt = 0;
 static unsigned int _iFailCnt = 0;
 static unsigned int _iUpdCnt = 0;
 
+static TPSTART_T *_tpinfo = NULL;
 static char *tux_sndbuf = NULL;
 static char *tux_rcvbuf = NULL;
 
+#define MAXCTX 4
+typedef struct
+{
+  char name[50];
+  int ctx;
+} _ctx_t;
+
+static _ctx_t ctxs[MAXCTX] = {0};
+static int icLen = 0;
+static int ci = 0;
+static char sv_label[50] = "";
+
 static char oltp_name[L_TR_CODE + 1];
-static char _test_code[VNAME_SZ];
-static char _conn_label[VNAME_SZ];
+static char _conn_label[100];
+static unsigned long pkey, cmpid;
 static int _mtype = 2;
 
 static void Closed(void);
@@ -50,15 +67,17 @@ static void _Signal_Handler(int sig);
 static int connectDB();
 static void closeDB();
 static int _Init(int, char **);
-static int update_db(unsigned long, char *, long rlen, char *stime, char *rtime, double gap);
-static int update_db_fail(unsigned long, char *, long, char *stime, char *rtime, char *, double gap);
+static int update_db(char *, long rlen, char *stime, char *rtime, double gap);
+static int update_db_fail( char *stime, char *rtime, char *, double gap);
 
-static int init_context(char *conn_label);
+static int init_context();
+static int find_context(char *);
+static int reconn_tmax(char *, int );
 
 void _Signal_Handler(int sig)
 {
   sigfillset(&act.sa_mask);
-  LOGINFO("%s SIGNAL(%d) [%s] read[%d] OK[%d] Fail[%d]",__FILE__, sig, _conn_label, _iTotCnt, _iUpdCnt, _iFailCnt);
+  LOGINFO("SIGNAL(%d) [%s] read[%d] OK[%d] Fail[%d]", sig, _conn_label, _iTotCnt, _iUpdCnt, _iFailCnt);
   Closed();
   exit(1);
 }
@@ -66,27 +85,31 @@ void _Signal_Handler(int sig)
 int _Init(int argc, char *argv[])
 {
   int opt;
-  memset(_test_code, 0, sizeof(_test_code));
-  memset(_conn_label, 0, sizeof(_conn_label));
 
-  while ((opt = getopt(argc, argv, "hdm:q:")) != -1)
+  strcpy(_conn_label, TP_LABEL);
+
+  while ((opt = getopt(argc, argv, "dj:t:q:")) != -1)
   {
     switch (opt)
     {
-    case 'm':
+    case 't':
       strcpy(_conn_label, optarg);
       break;
     case 'd':
       _iDB = 0;
       break;
+    case 'j':
+      if (!is_number(optarg)) {
+        LOGERROR("-j 숫자만 가능함");
+        return(1);
+      }
+      _jobid = atoi(optarg);
+      break;
     case 'q':
       msgkey = atol(optarg);
       break;
     case '?':
-      LOGINFO("%c invalid option !!", optopt);
-      return (-1);
-    default:
-      return (-1);
+      LOGINFO("\tUsage : [-d] [-t 접속명] -q 메세지키 ");
     }
   }
 
@@ -98,7 +121,7 @@ int _Init(int argc, char *argv[])
   sigaction(SIGQUIT, &act, 0);
   sigaction(SIGTERM, &act, 0);
 
-  LOGINFO("** %s START TPCALL  [%s][%d]",__FILE__, _conn_label,msgkey);
+  LOGINFO("** Ready TPCALL msgkey[%d] target[%s]", msgkey,_conn_label);
 
   return (0);
 }
@@ -111,6 +134,8 @@ int connectDB()
     LOGERROR("mysql init error");
     return (-1);
   }
+  my_bool reconnect = 1; /* enable reconnect */
+  mysql_optionsv(conn, MYSQL_OPT_RECONNECT, (void *)&reconnect);
 
   if ((mysql_real_connect(conn, DBHOST, DBUSER, DBPASS, DBNAME, DBPORT, DBSOCKET, 0)) == NULL)
   {
@@ -119,6 +144,7 @@ int connectDB()
   }
 
   mysql_autocommit(conn, 0);
+
   return (0);
 }
 
@@ -139,34 +165,16 @@ int main(int argc, char *argv[])
 
   struct timespec stv, etv;
 
-  if (_Init(argc, argv) != 0)
-  {
-    return (-1);
-  }
+  if (_Init(argc, argv))
+    exit(1);
 
   if (connectDB())
-  {
-    return (1);
-  }
+    exit(1);
 
-  if ((init_context(_conn_label)) != 0)
+  if ((icLen = init_context()) <= 0)
   {
     Closed();
-    return (-1);
-  }
-
-  if ((tux_sndbuf = (char *)tpalloc("CARRAY", NULL, MAXLN2M)) == NULL)
-  {
-    LOGERROR("sendbuf alloc failed[%s]", tpstrerror(tperrno));
-    Closed();
-    return (-1);
-  }
-
-  if ((tux_rcvbuf = (char *)tpalloc("CARRAY", NULL, MAXLN2M)) == NULL)
-  {
-    LOGERROR("rcvbuf alloc failed[%s]", tpstrerror(tperrno));
-    Closed();
-    return (-1);
+    exit(1);
   }
 
   MSGREC msg;
@@ -174,7 +182,8 @@ int main(int argc, char *argv[])
   if ((msgid = msgget(msgkey, IPC_CREAT | 0666)) == -1)
   {
     LOGINFO("msgget failed");
-    exit(0);
+    Closed();
+    exit(1);
   }
 
   char query[2048] = {
@@ -187,17 +196,16 @@ int main(int argc, char *argv[])
   {
     if (msgrcv(msgid, &msg, sizeof(msg.data), _mtype, 0) == -1)
     {
-//      LOGINFO("msgrcv failed");
+      LOGINFO("msgrcv failed");
       break;
     }
+    mysql_ping(conn);
     _iTotCnt++;
 
-    _iDB = msg.data.dbu;
-
-    sprintf(query, "SELECT pkey, uri, slen, sdata "
-                   " FROM ttcppacket "
-                   " WHERE pkey = %ld ",
-            msg.data.pkey);
+    snprintf(query, sizeof(query), "SELECT pkey, tpsvc, slen, sdata, thost, cmpid "
+                                   " FROM ttcppacket t LEFT JOIN vtcase m ON (t.tcode = m.tcode)  "
+                                   " WHERE pkey = %ld ",
+             msg.data.pkey);
 
     if (mysql_real_query(conn, query, strlen(query)))
     {
@@ -217,18 +225,19 @@ int main(int argc, char *argv[])
 
     mysql_free_result(result);
 
-    //    LOGINFO("%d : (%ld)(%d)", getpid(), msg.data.pkey, msg.data.dbu) ;
+    //    LOGINFO("%d : (%ld)(%d)", getpid(), msg.data.pkey) ;
     //	continue ;
 
     double dgap = 1.1;
     long slen = 0;
-    unsigned long pkey = atoi(row[0]);
+    pkey = msg.data.pkey;
     memset(c_sttime, 0, sizeof(c_sttime));
     memset(c_ettime, 0, sizeof(c_ettime));
     slen = atoi(row[2]);
+    cmpid = atol(row[5]);
 
     memset(oltp_name, 0, sizeof(oltp_name));
-    strncpy(oltp_name, row[1], sizeof(oltp_name));
+    strncpy(oltp_name, row[1], sizeof(oltp_name)-1);
 
     rlen = 0;
 
@@ -243,17 +252,41 @@ int main(int argc, char *argv[])
      */
 
     strcpy(tux_sndbuf, row[3]);
-    slen = strnlen((char *)tux_sndbuf, MAXLN2M);
-    // meritz
-    memmove(tux_sndbuf+104, c_sttime+8,9);
-    if (tux_sndbuf[12] != '0')
-      tret = tpcall(oltp_name, (char *)tux_sndbuf, slen, (char **)&tux_rcvbuf, (long *)&rlen, TPNOFLAGS);
-    else
-      tret = tpacall(oltp_name, (char *)tux_sndbuf, slen,  TPNOFLAGS);
+    memcpy(tux_sndbuf+205,c_sttime,17 );
+    slen = strlen((char *)tux_sndbuf);
+    if (strcmp(sv_label, row[4])){
+      strcpy(sv_label, row[4]);
+      // LOGINFO("[%s]접속",sv_label);
+      ci = find_context(sv_label);
+      if (ci == -1 ) {
+        // if ( reconn_tmax(sv_label,icLen) == 0 ) {
+        //    ci = icLen++ ;
+        // } else {
+          LOGERROR("TMAX 접속불가[%s],id[%ld],svcnm[%s]", sv_label,pkey,oltp_name);
+          continue ;
+        // }
+      }
+    }
+    // strcpy(sv_label, row[4]);
 
+    rlen = 0;
+    memset(tux_rcvbuf, 0, 1500);
+    tux_sndbuf[138] = DTP_GB[0];
+    do {
+      if (*(tux_sndbuf + 203) == 'X')
+        tret = tpacall(oltp_name, (char *)tux_sndbuf, slen, TPNOREPLY);
+      else
+        tret = tpcall(oltp_name, (char *)tux_sndbuf, slen, (char **)&tux_rcvbuf, (long *)&rlen, TPNOFLAGS);
+      if (tret < 0) {
+        if (tperrno == TPESVCERR || tperrno == TPETIME || tperrno == TPECLOSE) {
+          if (reconn_tmax(sv_label,ci) == 0) continue ;
+        }
+      }
+    } while(0);
+    // LOGINFO("main (%ld)[%-.80s]", rlen, tux_rcvbuf);
     etv = *getStrdate(c_ettime, 20);
     dgap = (double)(etv.tv_nsec - stv.tv_nsec) / 1e9 + (etv.tv_sec - stv.tv_sec);
-    if (tret == -1)
+    if (tret < 0)
     {
       memset(errinfo, 0, sizeof(errinfo));
       snprintf(errinfo, sizeof(errinfo) - 1, "(%d)%s", tperrno, tpstrerror(tperrno));
@@ -261,72 +294,145 @@ int main(int argc, char *argv[])
       {
         LOGERROR("tpcall fail %d (id:%ld)(slen:%ld) %s %s", _iTotCnt, pkey, slen, oltp_name, errinfo);
       }
-      if (tperrno == 28)
-        init_context(_conn_label);
+
       if (_iDB)
-        update_db_fail(pkey, (char *)tux_rcvbuf, rlen, c_sttime, c_ettime, errinfo, dgap);
+        update_db_fail( c_sttime, c_ettime, errinfo, dgap);
     }
     else
     {
       if (_iDB)
-        update_db(pkey, (char *)tux_rcvbuf, rlen, c_sttime, c_ettime, dgap);
+        update_db((char *)tux_rcvbuf, rlen, c_sttime, c_ettime, dgap);
     }
 
   } // while loop end
 
-  LOGINFO("%s LOOP END",__FILE__);
+  LOGINFO("LOOP END");
 
   Closed();
   exit(0);
 }
-#define MAX_RETRY 3
-int init_context(char *conn_label)
+
+static int find_context(char *label)
 {
-#ifdef __TMAX__
-  tpend() ;
-  if (tmaxreadenv(TP_ENV_FILE, conn_label) < 0)
-#else
-  tpterm() ;
-  if (tuxreadenv(TP_ENV_FILE, conn_label) < 0)
-#endif
+  for (int i = 0; i < icLen; i++)
   {
-    LOGERROR("readenv Error : (%s:%s) (%d)-(%s)", TP_ENV_FILE, conn_label, tperrno, tpstrerror(tperrno));
-    return (1);
+    if (!strcmp(label, ctxs[i].name))
+    {
+      tpsetctxt(ctxs[i].ctx, TPNOFLAGS);
+      return(i);
+    }
   }
-  int retry_n = 0;
-  while(retry_n < MAX_RETRY) {
-#ifdef __TMAX__
-    if (tpstart(NULL) >= 0) return(0) ;
-#else
-    if (tpinit((TPINIT *)NULL) >= 0) return(0) ;
-#endif
-    retry_n++ ;
-    if (retry_n < MAX_RETRY) sleep(1) ;
+  return(-1);
+}
+
+static int init_context()
+{
+  int i = -1, id;
+  char labels[100];
+  strcpy(labels, _conn_label);
+  LOGINFO("* 접속대상 :[%s]", labels);
+
+  if ((tux_sndbuf = (char *)tpalloc("CARRAY", NULL, MAXLN2M)) == NULL)
+  {
+    LOGERROR("sendbuf alloc failed[%s]", tpstrerror(tperrno));
+    Closed();
+    return (-1);
   }
 
-  LOGERROR("tp start Error : (%s) (%d)-(%s)", conn_label, tperrno, tpstrerror(tperrno));
-  return (1);
+  if ((tux_rcvbuf = (char *)tpalloc("CARRAY", NULL, MAXLN2M)) == NULL)
+  {
+    LOGERROR("rcvbuf alloc failed[%s]", tpstrerror(tperrno));
+    Closed();
+    return (-1);
+  }
+
+  _tpinfo = (TPSTART_T *)tpalloc("TPSTART", NULL, 0);
+  if (_tpinfo == NULL)
+  {
+    LOGERROR("TP ALLOC error : %s", tpstrerror(tperrno));
+    return (-1);
+  }
+
+  _tpinfo->flags = TPMULTICONTEXTS;
+
+  char *token = strtok(labels, ",");
+
+  while (token != NULL)
+  {
+
+    if (tmaxreadenv(TP_ENV_FILE, token) < 0)
+    {
+      LOGERROR("readenv Error : (%s:%s) (%d)-(%s)", TP_ENV_FILE, token, tperrno, tpstrerror(tperrno));
+    }
+    else if (tpstart(_tpinfo) < 0)
+    {
+      LOGERROR("tpstart Error : (%s) (%d)-(%s)", token, tperrno, tpstrerror(tperrno));
+    }
+    else if (tpgetctxt(&id, TPNOFLAGS) < 0)
+    {
+      LOGERROR("tpgetctxt Error : (%s) (%d)-(%s)", token, tperrno, tpstrerror(tperrno));
+    }
+    else
+    {
+      i++;
+      strcpy(ctxs[i].name, token);
+      strcpy(sv_label, token);
+      ci = i;
+      ctxs[i].ctx = id;
+    }
+    token = strtok(NULL, ",");
+  }
+
+  if (i < 0)
+    LOGERROR("접속할 대상이 없습니다. (TP_LABEL 확인, 서버상태확인)");
+
+  return (i + 1);
+}
+static int reconn_tmax(char *rlabel, int i)
+{
+  int id;
+  tpend();
+  if (tmaxreadenv(TP_ENV_FILE, rlabel) < 0) {
+    LOGERROR("reconn readenv Error : (%s:%s) (%d)-(%s)", TP_ENV_FILE, rlabel, tperrno, tpstrerror(tperrno));
+    return 1;
+  }
+  for (int l=0; l<2; l++) {
+    if (tpstart(_tpinfo) < 0)
+      LOGERROR("reconn tpstart Error : (%s) (%d)-(%s)", rlabel, tperrno, tpstrerror(tperrno));
+    else if (tpgetctxt(&id, TPNOFLAGS) < 0)
+      LOGERROR("reconn tpgetctxt Error : (%s) (%d)-(%s)", rlabel, tperrno, tpstrerror(tperrno));
+    else {
+      ctxs[i].ctx = id;
+      return 0;
+    }
+    sleep(1);
+  }
+  return 1;
 }
 
 void Closed()
 {
   // if ( msgid > 0 ) msgctl(msgid, IPC_RMID,NULL) ;
-  if (tux_rcvbuf)    tpfree((char *)tux_rcvbuf);
-  if (tux_sndbuf)    tpfree((char *)tux_sndbuf);
+  if (_tpinfo)
+    tpfree((char *)_tpinfo);
+  if (tux_rcvbuf)
+    tpfree((char *)tux_rcvbuf);
+  if (tux_sndbuf)
+    tpfree((char *)tux_sndbuf);
+  for (int i = 0; i < icLen; i++)
+  {
+    tpsetctxt(ctxs[i].ctx, TPNOFLAGS);
+    tpend();
+  }
 
-#ifdef __TMAX__
-  tpend();
-#else
-  tpterm();
-#endif
   closeDB();
 }
 
-static int update_db(unsigned long pkey, char *rcvdata, long rlen, char *stime, char *rtime, double gap)
+static int update_db(char *rcvdata, long rlen, char *stime, char *rtime, double gap)
 {
-
-  char cbuf[MAXLN2M + MAXLN2M / 2];
-  char cquery[MAXLN2M + MAXLN2M / 2];
+  unsigned int bsz = MAXLN2M * 1.2;
+  char cbuf[bsz] ;
+  char cquery[bsz];
   long ilen;
 
   memset(cquery, 0, sizeof(cquery));
@@ -336,9 +442,14 @@ static int update_db(unsigned long pkey, char *rcvdata, long rlen, char *stime, 
   {
     ilen = (rlen > MAXLN2M ? MAXLN2M : rlen);
     mysql_real_escape_string(conn, cbuf, rcvdata, ilen);
+  } else if (rlen == 0 ) {
+    rlen = sprintf(cbuf," @@");
+  } else {
+    memcpy(cbuf,rcvdata,rlen);
+    LOGINFO("(%ld)[%s]",rlen,cbuf);
   }
 
-  ilen = snprintf(cquery, MAXLN2M + MAXLN2M / 2,
+  ilen = snprintf(cquery, bsz,
                   "UPDATE ttcppacket SET rdata = '%s' "
                   ", stime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
                   ", rtime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
@@ -347,62 +458,66 @@ static int update_db(unsigned long pkey, char *rcvdata, long rlen, char *stime, 
                   " WHERE pkey=%ld LIMIT 1",
                   cbuf, stime, rtime, gap, rlen, pkey);
 
+  if (gap > 20.0)
+    mysql_ping(conn);
+
+  if (strncmp(sv_label,"ASIS",4))
+    if (mysql_real_query(conn, cquery, ilen))
+    {
+      LOGERROR("UPDATE error (id:%ld) %s", pkey, mysql_error(conn));
+    }
+
+  _iUpdCnt++;
+
+  ilen = snprintf(cquery, bsz,
+    "INSERT INTO tresult "
+    "(pkey, jobid, tlabel,cmpid, stime, rtime, elapsed,  rcode,  rdata, errinfo, rlen) "
+    "values (%ld,%d,'%s',%ld,STR_TO_DATE('%s','%%Y%%m%%d%%H%%i%%S%%f'),STR_TO_DATE('%s','%%Y%%m%%d%%H%%i%%S%%f')"
+    ", %.6f,1,'%s','',%ld)  on duplicate key update stime=values(stime),rtime=values(rtime),elapsed=values(elapsed)"
+    ",rcode=1,rdata=values(rdata),errinfo=values(errinfo),rlen=values(rlen),cmpid=values(cmpid),sflag='1'",
+    pkey,_jobid,sv_label,cmpid,stime,rtime,gap,cbuf,rlen) ;
   if (mysql_real_query(conn, cquery, ilen))
   {
-    LOGERROR("UPDATE error (id:%ld)[%d]%s", pkey, mysql_errno(conn), mysql_error(conn));
-
-    ilen = snprintf(cquery, MAXLN2M,
-                    "UPDATE ttcppacket SET rdata = '%s' "
-                    ", stime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
-                    ", rtime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
-                    ", elapsed=%.6f, rlen=%ld"
-                    ", rcode=998, errinfo=null "
-                    " WHERE pkey=%ld LIMIT 1",
-                    mysql_error(conn), stime, rtime, gap, rlen, pkey);
-
-    if (mysql_errno(conn) == 2006 || mysql_errno(conn) == 1156 || mysql_errno(conn) == 1064)
-      mariadb_reconnect(conn);
+    LOGERROR("tresult insert (id:%ld)[%s] %s", pkey, sv_label, mysql_error(conn));
   }
-  else
-  {
-    _iUpdCnt++;
-  }
+
   mysql_commit(conn);
   return (0);
 }
 
-static int update_db_fail(unsigned long pkey, char *rcvdata, long rlen, char *stime, char *rtime, char *errinfo, double gap)
+static int update_db_fail(char *stime, char *rtime, char *errinfo, double gap)
 {
-  char cquery[MAXLN2M + MAXLN2M / 2];
-  char cbuf[MAXLN2M + MAXLN2M / 2];
-  long ilen;
-
+  char cquery[5000];
+  long ilen ;
+  
   memset(cquery, 0, sizeof(cquery));
-  memset(cbuf, 0, sizeof(cbuf));
 
   _iFailCnt++;
 
-  if (rlen > 0)
-  {
-    ilen = (rlen > MAXLN2M ? MAXLN2M : rlen);
-    mysql_real_escape_string(conn, cbuf, rcvdata, ilen);
-  }
-
-  ilen = snprintf(cquery, MAXLN2M + MAXLN2M / 2,
+  ilen = snprintf(cquery, 5000,
                   "UPDATE ttcppacket SET "
                   "  stime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
                   ", rtime = STR_TO_DATE('%s', '%%Y%%m%%d%%H%%i%%S%%f')"
-                  ", elapsed=%.6f, rlen=%ld"
-                  ", errinfo='%s', rcode= if(%ld > 8,1,999) "
-                  ", rdata='%s' "
+                  ", elapsed=%.6f "
+                  ", errinfo='%s', rcode= 999 "
                   " WHERE pkey=%ld LIMIT 1",
-                  stime, rtime, gap, rlen, errinfo, rlen, cbuf, pkey);
+                  stime, rtime, gap,  errinfo, pkey);
+  if (strncmp(sv_label,"ASIS",4))
+    if (mysql_real_query(conn, cquery, ilen))
+    {
+      LOGERROR("DB error (id:%ld) %s", pkey, mysql_error(conn));
+      return (1);
+    }
+  ilen = snprintf(cquery, 5000,
+    "INSERT INTO tresult "
+    "(pkey, jobid,tlabel,cmpid, stime, rtime, elapsed,  rcode,  errinfo) "
+    "values (%ld,%d,'%s',%ld,STR_TO_DATE('%s','%%Y%%m%%d%%H%%i%%S%%f'),STR_TO_DATE('%s','%%Y%%m%%d%%H%%i%%S%%f')"
+    ", %.6f,999,'%s')  on duplicate key update stime=values(stime),rtime=values(rtime),elapsed=values(elapsed)"
+    ",rcode=999,errinfo=values(errinfo),cmpid=values(cmpid),sflag='2'",
+    pkey,_jobid,sv_label,cmpid,stime,rtime,gap,errinfo ) ;
 
-  if (mysql_real_query(conn, cquery, ilen))
-  {
-    LOGERROR("DB error (id:%ld)[%d]%s", pkey, mysql_errno(conn), mysql_error(conn));
-    return (1);
-  }
+  mysql_real_query(conn, cquery, ilen) ;
+
   mysql_commit(conn);
   return (0);
 }

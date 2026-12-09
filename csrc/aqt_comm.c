@@ -1,6 +1,5 @@
 /*
-AQT mq recv & tpcall
-  �Ǻ� tpstart
+AQT common
 */
 
 #include <stdio.h>
@@ -9,6 +8,7 @@ AQT mq recv & tpcall
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <ctype.h>
 #include "aqt2.h"
 
 int LOGprint(FILE *fp_log, char ltype, const char *func, int line_no, const char *fmt, ...)
@@ -53,4 +53,69 @@ struct timespec *getStrdate(char *str, const int len)
            tm1.tm_hour, tm1.tm_min, tm1.tm_sec, tv.tv_nsec / 1000);
   memcpy(str, cTmp, len > 21 ? 21 : len);
   return (&tv);
+}
+
+int is_number(const char *str) {
+    // NULL 또는 빈 문자열 체크
+    if (str == NULL || strlen(str) == 0) {
+        return 0;
+    }
+
+    int has_digit = 0; // 숫자 등장 여부
+    int has_dot = 0;   // 소수점 등장 여부
+    int i = 0;
+    int len = strlen(str);
+
+    // 1. 부호 처리 (+ 또는 -)
+    if (str[0] == '+' || str[0] == '-') {
+        i = 1;
+    }
+
+    // 부호만 있는 경우 처리 (예: "+", "-")
+    if (i >= len) {
+        return 0;
+    }
+
+    // 2. 문자열 순회하며 검증
+    for (; i < len; i++) {
+        if (str[i] == '.') {
+            // 소수점이 두 번 이상出现하면 false
+            if (has_dot) {
+                return 0;
+            }
+            has_dot = 1;
+        } else if (isdigit((unsigned char)str[i])) {
+            has_digit = 1;
+        } else {
+            // 숫자, 소수점, 부호가 아닌 다른 문자가 있으면 false
+            return 0;
+        }
+    }
+
+    // 최소한 하나의 숫자가 포함되어야 함 (예: "." 만 있는 경우 방지)
+    return has_digit;
+}
+
+__attribute__((constructor))
+void getaqtenv() {
+  char *value = getenv("AQTDBIP") ;
+	if (value != NULL) strcpy(DBHOST,value) ;
+	value = getenv("AQTDBPORT") ;
+	if (value != NULL) DBPORT = atoi(value) ;
+	value = getenv("AQTDBNAME") ;
+	if (value != NULL) strcpy(DBNAME,value) ;
+	value = getenv("AQTDBUSER") ;
+	if (value != NULL) strcpy(DBUSER,value) ;
+	value = getenv("AQTDBPASS") ;
+	if (value != NULL) strcpy(DBPASS,value) ;
+  
+	value = getenv("AQTDBSOCK") ;
+	if (value != NULL) strcpy(DBSOCKET,value) ;
+
+    value = getenv("TP_LABEL") ;
+	if (value != NULL) strcpy(TP_LABEL,value) ;
+    value = getenv("DTP_GB") ;
+	if (value != NULL) strcpy(DTP_GB,value) ;
+  
+	LOGINFO("get aqtenv !![%s][%d][%s], TP_LABEL[%s]\n",DBHOST,DBPORT,DBSOCKET, TP_LABEL) ;
 }

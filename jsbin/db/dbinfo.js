@@ -2,33 +2,53 @@ const configs = {
     local: { // localhost
       host: 'localhost',
       port: process.env.AQTDBPORT  ||'3306',
-      user: process.env.AQTDBUSER || 'aqtdb',
+      user: process.env.AQTDBUSER || 'aqtusr',
       password: process.env.AQTDBPASS || 'Dawinit1!',
       database: process.env.AQTDBNAME || 'aqtdb',
+      socketPath: '\\\\.\\pipe\\mysql',
       validationQuery : 'select 1', 
       testWhileIdle : true,
-      socketPath: '\\\\.\\pipe.\\MySQL',
-      timeBetweenEvictionRunsMillis : 3600000
-    },
+      bigIntAsNumber: true,
+      insertIdAsNumber : true,
+      decimalAsNumber : true,
+      dateStrings : true ,
+      timeBetweenEvictionRunsMillis : 3600000    },
     real: { // real server db info
-      host: process.env.AQTDBIP  ?? '172.22.160.1',
+      host: process.env.AQTDBIP  ?? '10.232.178.75',
       port: process.env.AQTDBPORT  ||'3306',
       user: process.env.AQTDBUSER || 'aqtusr',
       password: process.env.AQTDBPASS || 'Dawinit1!',
       database: process.env.AQTDBNAME || 'aqtdb',
-      socketPath: '\\\\.\\pipe.\\MySQL',
-
+      validationQuery : 'select 1', 
+      testWhileIdle : true,
+      bigIntAsNumber: true,
+      insertIdAsNumber : true,
+      decimalAsNumber : true,
+      dateStrings : true ,
+      supportBigNumbers: true,
+      timeBetweenEvictionRunsMillis : 3600000
     },
     dev: { // dev server db info
-      host: process.env.AQTDBIP  || '192.168.0.27',
+      host: process.env.AQTDBIP  || '10.232.178.75',
       port: process.env.AQTDBPORT  ||'3306',
-      user: process.env.AQTDBUSER || 'aqtdb',
+      user: process.env.AQTDBUSER || 'aqtusr',
       password: process.env.AQTDBPASS || 'Dawinit1!',
       database: process.env.AQTDBNAME || 'aqtdb',
       validationQuery : 'select 1', 
       testWhileIdle : true,
-      // socketPath: '\\\\.\\pipe.\\MySQL',
+      bigIntAsNumber: true,
+      insertIdAsNumber : true,
+      decimalAsNumber : true,
+      dateStrings : true ,
       timeBetweenEvictionRunsMillis : 3600000
     }
   };
-module.exports = configs.real ;
+
+let config = configs.real ;
+if ( process.env.AQTMODE === 'dev')  {
+  config = onfigs.dev ;
+} else if ( process.env.AQTMODE === 'local')  {
+  config = configs.local ;
+} ;
+
+module.exports = config ;
